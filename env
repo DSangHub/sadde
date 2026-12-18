@@ -1,0 +1,25 @@
+PORT=4000
+APP_URL=https://sadde.app
+
+# Supabase
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+
+# Stripe (International / US)
+STRIPE_SECRET_KEY=sk_live_xxx
+STRIPE_WEBHOOK_SECRET=whsec_xxx
+
+# Razorpay (India: UPI, Cards, Wallets)
+RAZORPAY_KEY_ID=rzp_live_xxx
+RAZORPAY_KEY_SECRET=your_rzp_secret
+RAZORPAY_WEBHOOK_SECRET=your_rzp_webhook_secret
+
+# PhonePe PG
+PHONEPE_MERCHANT_ID=your_merchant_id
+PHONEPE_SALT_KEY=your_salt_key
+PHONEPE_SALT_INDEX=1
+PHONEPE_BASE_URL=https://api.phonepe.com/apis/hermes
+
+# Paytm PG
+PAYTM_MID=your_paytm_mid
+PAYTM_MERCHANT_KEY=your_paytm_key
