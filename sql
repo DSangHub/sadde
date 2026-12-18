@@ -34,3 +34,25 @@ CREATE TABLE gifts (
   release_at TIMESTAMPTZ, -- NOW() + INTERVAL '5 days' once payment succeeds
   created_at TIMESTAMPTZ DEFAULT now()
 );
+CREATE TABLE sweet_shops (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id UUID REFERENCES accounts(id) NOT NULL,
+  shop_name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  zomato_restaurant_id TEXT, -- Optional ID for Zomato/delivery deep link
+  delivery_partner_url TEXT,
+  is_open BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE sweet_menu_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id UUID REFERENCES sweet_shops(id) ON DELETE CASCADE,
+  item_name TEXT NOT NULL,
+  weight_or_pack TEXT, -- e.g. '1 kg', '500g Box'
+  price_inr NUMERIC(10,2) NOT NULL,
+  is_special BOOLEAN DEFAULT false,
+  in_stock BOOLEAN DEFAULT true
+);
