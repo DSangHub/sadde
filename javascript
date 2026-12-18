@@ -297,3 +297,188 @@ export async function releaseMaturedPayouts() {
     }
   }
 }
+// Haversine helper to calculate distance in km
+function getDistanceKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+// ==========================================
+// 1. Register Sweet Shop + Menu
+// POST /api/shops/register
+// ==========================================
+app.post('/api/shops/register', async (req, res) => {
+  const { accountId, shopName, address, lat, lng, zomatoRestaurantId, deliveryPartnerUrl } = req.body;
+  const { data, error } = await supabase
+    .from('sweet_shops')
+    .insert({
+      account_id: accountId,
+      shop_name: shopName,
+      address,
+      lat,
+      lng,
+      zomato_restaurant_id: zomatoRestaurantId,
+      delivery_partner_url: deliveryPartnerUrl,
+    })
+    .select()
+    .single();
+
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+// ==========================================
+// 2. Post Menu Items / Specials / Prices
+// POST /api/shops/:shopId/menu
+// ==========================================
+app.post('/api/shops/:shopId/menu', async (req, res) => {
+  const { shopId } = req.params;
+  const { itemName, weightOrPack, priceInr, isSpecial } = req.body;
+
+  const { data, error } = await supabase
+    .from('sweet_menu_items')
+    .insert({
+      shop_id: shopId,
+      item_name: itemName,
+      weight_or_pack: weightOrPack,
+      price_inr: priceInr,
+      is_special: isSpecial || false,
+    })
+    .select()
+    .single();
+
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+// ==========================================
+// 3. Find Nearby Sweet Shops by Geolocation
+// GET /api/shops/nearby?lat=30.9010&lng=75.8573&radiusKm=15
+// ==========================================
+app.get('/api/shops/nearby', async (req, res) => {
+  const lat = parseFloat(req.query.lat);
+  const lng = parseFloat(req.query.lng);
+  const radiusKm = parseFloat(req.query.radiusKm) || 15;
+
+  const { data: shops, error } = await supabase
+    .from('sweet_shops')
+    .select('*, sweet_menu_items(*)')
+    .eq('is_open', true);
+
+  if (error) return res.status(500).json({ error: error.message });
+
+  const nearby = shops
+    .map((shop) => ({
+      ...shop,
+      distance_km: Number(getDistanceKm(lat, lng, shop.lat, shop.lng).toFixed(2)),
+      zomato_order_url: shop.zomato_restaurant_id
+        ? `https://www.zomato.com/restaurant/${shop.zomato_restaurant_id}`
+        : shop.delivery_partner_url,
+    }))
+    .filter((shop) => shop.distance_km <= radiusKm)
+    .sort((a, b) => a.distance_km - b.distance_km);
+
+  res.json({ count: nearby.length, shops: nearby });
+});
+const API_BASE = 'https://your-backend-url.com'; // Replace with your deployed Node/Vercel URL
+let selectedRecipientId = null;
+
+// Load nearby sweet shops automatically using browser geolocation
+window.addEventListener('DOMContentLoaded', () => {
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude, longitude } = pos.coords;
+      try {
+        const res = await fetch(`${API_BASE}/api/shops/nearby?lat=${latitude}&lng=${longitude}&radiusKm=20`);
+        const { shops } = await res.json();
+        const select = document.getElementById('sweetSelect');
+        if (!select || !shops.length) return;
+
+        select.innerHTML = '<option value="">ਮਿਠਾਈ/ਪ੍ਰਸਾਦ ਨਾ ਚੁਣੋ (No sweets)</option>';
+        shops.forEach((shop) => {
+          shop.sweet_menu_items.forEach((item) => {
+            const opt = document.createElement('option');
+            opt.value = JSON.stringify({ shopId: shop.id, itemId: item.id, zomatoUrl: shop.zomato_order_url });
+            opt.textContent = `${item.item_name} (${item.weight_or_pack}) - ${shop.shop_name} (${shop.distance_km} km) - ₹${item.price_inr}`;
+            select.appendChild(opt);
+          });
+        });
+      } catch (err) {
+        console.error('Could not load nearby shops:', err);
+      }
+    });
+  }
+});
+
+// Send Gift / Offering -> Calls Unified Backend
+async function handleSendGift(e) {
+  e.preventDefault();
+
+  const occasionType = document.getElementById('occasionType').value;
+  const amount = Number(document.getElementById('giftAmount').value);
+  const providerRaw = document.getElementById('paymentProvider').value.toLowerCase();
+  const providerMap = {
+    'google pay': 'razorpay',
+    'phonepe': 'phonepe',
+    'paytm': 'paytm',
+    'credit / debit card': 'stripe',
+  };
+  const provider = providerMap[providerRaw] || 'stripe';
+
+  const payload = {
+    recipientId: selectedRecipientId || 'default-recipient-uuid',
+    senderName: document.getElementById('senderName')?.value || 'Guest',
+    senderEmail: document.getElementById('senderEmail')?.value || '',
+    occasionType,
+    cardMessage: document.getElementById('cardMessage')?.value || '',
+    currency: provider === 'stripe' ? 'USD' : 'INR',
+    amount,
+    provider,
+  };
+
+  try {
+    const res = await fetch(`${API_BASE}/api/gifts/create-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+
+    if (!res.ok) throw new Error(data.error || 'Payment initiation failed');
+
+    // Redirect for Stripe or PhonePe
+    if (data.checkoutUrl) {
+      window.location.href = data.checkoutUrl;
+      return;
+    }
+
+    // Razorpay checkout modal (requires https://checkout.razorpay.com/v1/checkout.js)
+    if (data.orderId && provider === 'razorpay') {
+      const rzp = new Razorpay({
+        key: data.keyId,
+        amount: data.amount,
+        currency: 'INR',
+        order_id: data.orderId,
+        name: 'Saddē (sadde.app)',
+        handler: () => alert('ਸ਼ਗਨ ਸਫਲਤਾਪੂਰਵਕ ਭੇਜਿਆ ਗਿਆ! (5-day fraud hold started)'),
+      });
+      rzp.open();
+      return;
+    }
+
+    // Paytm token ready for Paytm JS Checkout
+    if (data.txnToken && provider === 'paytm') {
+      console.log('Paytm order ready:', data.orderId, data.txnToken);
+    }
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+}
